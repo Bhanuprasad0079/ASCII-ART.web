@@ -1,4 +1,4 @@
-/* ASCII Studio — product shell. Apple-inspired UI, presets on top, effects then camera
+/* ASCII ART. — product shell. Apple-inspired UI, presets on top, effects then camera
    then advanced (technical details hidden). Defaults reproduce the previous build:
    color ASCII, centered contain framing, cinematic reveal→hold→zoom, breathing.
    MEDIA ENTRY: #file / drop / paste / demo. MEDIA OUTPUT: local PNG export. */
@@ -72,7 +72,7 @@ const DEF = {
 };
 let S = { ...DEF };
 try {
-  const s = JSON.parse(localStorage.getItem("asciiStudio.v2") || "null");
+  const s = JSON.parse(localStorage.getItem("asciiART..v2") || "null");
   if (s) S = { ...S, ...s, themes: THEMES, hoverModes: HOVER };
 } catch (e) {}
 let pT = 0;
@@ -81,7 +81,7 @@ const persist = () => {
   pT = setTimeout(() => {
     try {
       const { themes, hoverModes, ...r } = S;
-      localStorage.setItem("asciiStudio.v2", JSON.stringify(r));
+      localStorage.setItem("asciiART..v2", JSON.stringify(r));
     } catch (e) {}
   }, 300);
 };
@@ -450,7 +450,7 @@ function exportPNG() {
     }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(b);
-    a.download = `ascii-studio-${Date.now()}.png`;
+    a.download = `ascii-ART.-${Date.now()}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     toast("Saved to your device");

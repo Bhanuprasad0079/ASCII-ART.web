@@ -1,4 +1,4 @@
-/* ASCII Studio renderer — GPU instanced glyphs (WebGL2 / WebGL1), CPU 2D fallback.
+/* ASCII ART. renderer — GPU instanced glyphs (WebGL2 / WebGL1), CPU 2D fallback.
    Camera reproduces the original build: materialize → hold → cinematic zoom to subject → breathing.
    MEDIA: glyph atlas generated at runtime; instance data supplied by app. */
 "use strict";
