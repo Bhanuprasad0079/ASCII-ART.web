@@ -1211,7 +1211,8 @@
       };
       var S = {}; for (var k in DEFAULTS) S[k] = DEFAULTS[k];
       try { var sv = JSON.parse(localStorage.getItem('asciiART..v11') || 'null'); if (sv) for (var q in DEFAULTS) if (q in sv) S[q] = sv[q]; } catch (e) { }
-      if (!localStorage.getItem('asciiART..v11') && IS_MOBILE) { S.quality = 'mobile'; S.renderScale = 1; S.glyphScale = 1.1; S.density = 170; S.adaptive = true; }
+      // if (!localStorage.getItem('asciiART..v11') && IS_MOBILE) { S.quality = 'mobile'; S.renderScale = 1; S.glyphScale = 1.1; S.density = 170; S.adaptive = true; }
+      if (!localStorage.getItem('asciiART..v11') && IS_MOBILE) { S.quality = 'ultra'; applyQuality(); }
       var saveT = 0; function persist() { clearTimeout(saveT); saveT = setTimeout(function () { try { localStorage.setItem('asciiART..v11', JSON.stringify(S)); } catch (e) { } }, 300); }
 
       var THEMES = {
