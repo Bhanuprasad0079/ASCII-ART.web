@@ -1152,7 +1152,7 @@
         <h3>/ WHERE IT RUNS</h3>
         <p>Decoding, sampling, glyph generation and rendering all execute locally. No photograph is transmitted or
           stored on a server.</p>
-        <p>Only slider positions are remembered, in this browser. Exports write straight to your device.</p>
+        <p>Settings live only for this session. Exports write straight to your device.</p>
       </div>
     </section>
   </main>
@@ -1176,8 +1176,6 @@
        blend with p90, region tone curves, hair weighting, almond eyes).
        Rendering: WebGL2 instanced glyphs, all animation in the vertex shader,
        bloom + FX composite; CPU 2D fallback if no GL context.
-       OUTPUT DEFAULTS ARE IDENTICAL ON EVERY DEVICE: render 2.50, glyph 1.60,
-       density 180 cols, adaptive resolution off.
        MEDIA PLACEHOLDER: DEMO_SRCS — drop your curated demo at assets/demo.jpg.
     ============================================================================ */
     (function () {
@@ -1204,6 +1202,7 @@
         eyeMode: 'off', showDetect: false, fpsCap: 60, adaptive: false
       };
       var S = {}; for (var k in DEFAULTS) S[k] = DEFAULTS[k];
+      try { ['asciiArt.v13', 'asciiArt.v12', 'asciiStudio.v12', 'asciiStudio.v11'].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) { }
       function persist() { }
 
       var THEMES = {
@@ -1270,7 +1269,7 @@
         { g: 'Detection & quality', id: 'eyeMode', t: 'sel', l: 'Eye animation (beta)', o: [['auto', 'Auto — detected eyes only'], ['on', 'Force on'], ['off', 'Off']], h: 'Blink and gaze run on a validated eye pair. Off by default while the rig is in beta.' },
         { g: 'Detection & quality', id: 'showDetect', t: 'tog', l: 'Show detection', h: 'Draw the located face and eye boxes over the frame.' },
         { g: 'Detection & quality', id: 'fpsCap', t: 'sel', l: 'Frame cap', o: [['30', '30'], ['60', '60'], ['120', '120'], ['0', 'Uncapped']], h: 'Upper bound on redraws.' },
-        { g: 'Detection & quality', id: 'adaptive', t: 'tog', l: 'Adaptive resolution', h: 'Trim internal resolution when frames run long. Off by default on every device.' }
+        { g: 'Detection & quality', id: 'adaptive', t: 'tog', l: 'Adaptive resolution', h: 'Trim internal resolution when frames run long.' }
       ];
 
       /* --------------------------------- UI ---------------------------------- */
@@ -1329,7 +1328,7 @@
             sec.appendChild(d);
             var hp = document.createElement('p'); hp.className = 'help'; hp.style.margin = '-6px 0 14px'; hp.textContent = c.h; sec.appendChild(hp);
             var te = d.querySelector('input');
-            te.addEventListener('change', function () { S[c.id] = te.checked; if (c.id === 'adaptive') { autoScale = 1; layoutStage(); } persist(); });
+            te.addEventListener('change', function () { S[c.id] = te.checked; if (c.id === 'adaptive') { autoScale = 1; layoutStage(); } drawGuide(); persist(); });
           }
         });
       }
@@ -1875,7 +1874,6 @@
           gl.uniform3f(U.u_tint, th.tint[0], th.tint[1], th.tint[2]);
           gl.uniform1fv(U['u_lidRamp[0]'], this.lid);
           gl.uniform1f(U.u_hoverMode, HOVER[S.hoverMode] || 0); gl.uniform1f(U.u_hoverRadius, S.hoverRadius);
-          /* pointer influence fades out at rest so no dark circular void is ever left on the art */
           gl.uniform1f(U.u_hoverForce, S.hoverForce * (cursor.influence === undefined ? 1 : cursor.influence));
           gl.uniform1f(U.u_swirl, S.hoverSwirl);
           gl.uniform1f(U.u_rippleAmp, S.rippleAmp); gl.uniform1f(U.u_hoverGlow, S.hoverGlow);
@@ -1971,8 +1969,6 @@
           offY: bOY + (vh * .495 - fy * sc - bOY) * zp
         };
       }
-      /* the authored render scale is honoured on every device; only the hard GPU
-         texture-size limit can trim it, so the framebuffer can never fail to allocate */
       function safeScale(cssW, cssH) {
         var want = S.renderScale * (S.adaptive ? autoScale : 1);
         var maxTex = engine.gl ? engine.maxTex : 4096;
@@ -2020,63 +2016,113 @@
         }
       }
 
-      /* --------------------- decode pipeline (mobile-safe) --------------------- */
+      /* ============================================================================
+         DECODE PIPELINE — mobile-hardened.
+         Mobile browsers keep decoded image surfaces in a small pool. Decoding a
+         12–48 MP phone photo at native size two or three times exhausts it, after
+         which every createImageBitmap rejects ("can't decode"). The decode is now
+         subsampled at decode time so the full-resolution surface is never
+         materialised, every source is released the instant it is sampled, the
+         scratch canvas backing store is dropped between uploads, and a real
+         fallback ladder runs: scaled bitmap → plain bitmap → <img> element.
+      ============================================================================ */
       var scratchCv = null, scratchCtx = null;
       function getScratch() {
-        if (!scratchCv) { scratchCv = document.createElement('canvas'); scratchCtx = scratchCv.getContext('2d', { willReadFrequently: true }); }
+        if (!scratchCv) {
+          scratchCv = document.createElement('canvas');
+          scratchCtx = scratchCv.getContext('2d', { willReadFrequently: true });
+        }
         return scratchCv;
       }
-      function setBusy(on, txt) { $('spin').classList.toggle('on', on); if (txt) $('spinText').textContent = txt; }
-      function metaLine() {
-        var d = data && data.det;
-        var f = d ? (d.src === 'detector' ? 'face detected' : 'subject located') : 'no face — full-field drift';
-        var e = (data && data.eyes) ? 'eyes locked' : 'eye animation off';
-        $('fileMeta').innerHTML = srcW + '×' + srcH + ' · ' + data.cols + '×' + data.rows + ' grid · ' + f + ' · <em>' + e + '</em>';
+      function shrinkScratch() {
+        if (!scratchCv) return;
+        scratchCv.width = 1; scratchCv.height = 1;   /* releases the canvas backing store */
       }
-      function gridFor(W, H) {
-        var CW = 1024 / S.density, CH = CW * (576 / 92) / (1024 / 220);
-        return { cols: clamp(Math.round(W / CW), 8, W), rows: clamp(Math.round(H / CH), 8, H) };
-      }
-      function sampleSource(src) {
-        var sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
-        if (!sw || !sh) throw new Error('empty source');
+      function targetDims(sw, sh) {
         var sc = Math.min(1, 1024 / Math.max(sw, sh));
-        var W = Math.max(8, Math.round(sw * sc)), H = Math.max(8, Math.round(sh * sc));
-        var cv = getScratch();
-        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-        scratchCtx.imageSmoothingEnabled = true; scratchCtx.imageSmoothingQuality = 'high';
-        scratchCtx.drawImage(src, 0, 0, W, H);
-        return { px: scratchCtx.getImageData(0, 0, W, H).data, W: W, H: H };
+        return { W: Math.max(8, Math.round(sw * sc)), H: Math.max(8, Math.round(sh * sc)) };
       }
       function releaseSrc(src) {
         if (!src) return;
         if (typeof src.close === 'function') { try { src.close(); } catch (e) { } }
-        else if (src.tagName === 'IMG') { src.onload = null; src.onerror = null; src.src = ''; }
+        else if (src.tagName === 'IMG') {
+          src.onload = null; src.onerror = null;
+          try { src.removeAttribute('src'); src.src = ''; } catch (e) { }
+        }
       }
-      function decodeBlob(blob) {
-        if (window.createImageBitmap) return createImageBitmap(blob);
+      function imageFrom(blob) {
         return new Promise(function (res, rej) {
           var url = URL.createObjectURL(blob), img = new Image();
+          img.decoding = 'async';
           img.onload = function () { URL.revokeObjectURL(url); res(img); };
           img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('decode')); };
           img.src = url;
         });
       }
+      /* Cheap subsampled probe: one axis preserves aspect, so the ratio is recovered
+         without ever allocating the full-resolution bitmap. */
+      async function probeRatio(blob) {
+        if (window.createImageBitmap) {
+          var p = null;
+          try {
+            p = await createImageBitmap(blob, { resizeWidth: 48, resizeQuality: 'low' });
+            if (p.width && p.height) return p.width / p.height;
+          } catch (e) { }
+          finally { releaseSrc(p); }
+        }
+        var img = await imageFrom(blob);
+        var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        releaseSrc(img);
+        if (!w || !h) throw new Error('empty');
+        return w / h;
+      }
+      async function decodeScaled(blob, W, H) {
+        if (window.createImageBitmap) {
+          try { return await createImageBitmap(blob, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }); } catch (e) { }
+          try { return await createImageBitmap(blob); } catch (e) { }
+        }
+        return await imageFrom(blob);
+      }
+      function sampleSource(src) {
+        var sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+        if (!sw || !sh) throw new Error('empty source');
+        var td = targetDims(sw, sh), W = td.W, H = td.H;
+        var cv = getScratch();
+        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+        scratchCtx.imageSmoothingEnabled = true; scratchCtx.imageSmoothingQuality = 'high';
+        scratchCtx.clearRect(0, 0, W, H);
+        scratchCtx.drawImage(src, 0, 0, W, H);
+        return { px: scratchCtx.getImageData(0, 0, W, H).data, W: W, H: H };
+      }
       async function stableBlob(f) {
-        if (f && typeof f.arrayBuffer === 'function' && f.size <= 30 * 1024 * 1024) {
+        if (f && typeof f.arrayBuffer === 'function' && f.size <= 24 * 1024 * 1024) {
           try { var buf = await f.arrayBuffer(); return new Blob([buf], { type: f.type || 'image/*' }); } catch (e) { }
         }
         return f;
       }
       async function decodeToPixels(fileOrBlob, attempt) {
         attempt = attempt || 0;
+        if (attempt === 0) shrinkScratch();                 /* free the previous surface */
         var blob = attempt === 0 ? await stableBlob(fileOrBlob) : fileOrBlob;
-        var src;
-        try { src = await decodeBlob(blob); }
-        catch (e) { if (attempt === 0) return decodeToPixels(blob, 1); throw e; }
-        var out;
-        try { out = sampleSource(src); } finally { releaseSrc(src); }
-        return out;
+        var src = null;
+        try {
+          var ratio = await probeRatio(blob);
+          var long = 1024;
+          var W = ratio >= 1 ? long : Math.max(8, Math.round(long * ratio));
+          var H = ratio >= 1 ? Math.max(8, Math.round(long / ratio)) : long;
+          src = await decodeScaled(blob, W, H);
+          return sampleSource(src);
+        } catch (err) {
+          releaseSrc(src); src = null; shrinkScratch();
+          if (attempt === 0) {
+            await new Promise(function (r) { setTimeout(r, 80); });   /* let the decoder drain */
+            return await decodeToPixels(blob, 1);
+          }
+          var img = await imageFrom(blob);                        /* last resort: no bitmap API */
+          try { return sampleSource(img); } finally { releaseSrc(img); }
+        } finally {
+          releaseSrc(src);
+        }
       }
       function ingestPixels(px, W, H, label) {
         srcPixels = px; srcW = W; srcH = H;
@@ -2092,6 +2138,16 @@
         $('fileName').textContent = label;
         layoutStage(); metaLine(); setBusy(false); decoding = false;
       }
+      function gridFor(W, H) {
+        var CW = 1024 / S.density, CH = CW * (576 / 92) / (1024 / 220);
+        return { cols: clamp(Math.round(W / CW), 8, W), rows: clamp(Math.round(H / CH), 8, H) };
+      }
+      function setBusy(on, txt) { $('spin').classList.toggle('on', on); if (txt) $('spinText').textContent = txt; }
+      function metaLine() {
+        var f = data && data.det ? (data.det.src === 'detector' ? 'face detected' : 'subject located') : 'no face — full-field drift';
+        var e = (data && data.eyes) ? 'eyes locked' : 'eye animation off';
+        $('fileMeta').innerHTML = srcW + '×' + srcH + ' · ' + data.cols + '×' + data.rows + ' grid · ' + f + ' · <em>' + e + '</em>';
+      }
       function withTimeout(p, ms) {
         return new Promise(function (res) {
           var done = false;
@@ -2102,6 +2158,7 @@
       function detectFaceAsync(source) {
         if (!('FaceDetector' in window)) return;
         var sw = source.width || source.naturalWidth, sh = source.height || source.naturalHeight;
+        if (!sw || !sh || sw < 8 || sh < 8) return;
         withTimeout((async function () {
           try {
             var fd = new window.FaceDetector({ fastMode: false, maxDetectedFaces: 1 });
@@ -2148,7 +2205,7 @@
           var s = await decodeToPixels(f);
           ingestPixels(s.px, s.W, s.H, f.name || 'pasted image');
         } catch (e) {
-          decoding = false; setBusy(false);
+          decoding = false; setBusy(false); shrinkScratch();
           toast('Could not decode that image. Try re-picking it.');
         } finally { try { $('file').value = ''; } catch (e) { } }
       }
@@ -2274,7 +2331,7 @@
       var pointers = {}, pointerCount = 0, pinchD = 0, pinchZ = 1;
       canvas.addEventListener('pointerdown', function (e) {
         canvas.setPointerCapture(e.pointerId);
-        pointers[e.pointerId] = { x: e.clientX, y: e.clientY, type: e.pointerType }; pointerCount++;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY }; pointerCount++;
         if (pointerCount === 2) {
           var k = Object.keys(pointers), a = pointers[k[0]], b = pointers[k[1]];
           pinchD = Math.hypot(a.x - b.x, a.y - b.y); pinchZ = S.frameZoom; cursor.active = false;
@@ -2292,7 +2349,7 @@
       }, { passive: true });
       canvas.addEventListener('pointermove', function (e) {
         var r = canvas.getBoundingClientRect();
-        if (pointers[e.pointerId]) pointers[e.pointerId] = { x: e.clientX, y: e.clientY, type: e.pointerType };
+        if (pointers[e.pointerId]) pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
         if (pointerCount === 2 && pinchD > 0) {
           var k = Object.keys(pointers), a = pointers[k[0]], b = pointers[k[1]];
           var d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -2359,8 +2416,6 @@
         } else {
           var dec = Math.exp(-dt * 7); cursor.vx *= dec; cursor.vy *= dec; cursor.speed *= dec; cursor.prevPx = -9999; cursor.py = -9999;
         }
-        /* influence is full while the pointer is live, then dissolves so no resting
-           dark circle is ever visible on the artwork */
         var target = (cursor.active && pointerCount < 2) ? clamp(1 - (cursor.idle - 1.1) / 1.1, 0, 1) : 0;
         cursor.influence += (target - cursor.influence) * (1 - Math.exp(-dt * 9));
         if (cursor.influence < .002) cursor.influence = 0;
